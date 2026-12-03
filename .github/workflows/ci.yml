@@ -33,3 +33,37 @@ jobs:
 
             - name: Run verification
               run: npm run verify
+              
+            - name: Build Docker image
+              run: docker build --pull --tag "cicd-lab:${GITHUB_SHA}" .
+
+            - name: Run container smoke test
+              shell: bash
+              run: |
+                set -euo pipefail
+                image="cicd-lab:${GITHUB_SHA}"
+
+                docker run --detach \
+                  --name cicd-lab-smoke \
+                  --publish 3000:3000 \
+                  --env APP_VERSION="${GITHUB_SHA}" \
+                  "$image"
+
+                cleanup() {
+                  docker rm -f cicd-lab-smoke >/dev/null 2>&1 || true
+                }
+                trap cleanup EXIT
+
+                for attempt in {1..15}; do
+                  if curl --fail --silent http://127.0.0.1:3000/api/health; then
+                    echo
+                    version_json=$(curl --fail --silent http://127.0.0.1:3000/api/version)
+                    echo "$version_json"
+                    test "$version_json" = "{\"version\":\"${GITHUB_SHA}\"}"
+                    exit 0
+                  fi
+                  sleep 2
+                done
+
+                docker logs cicd-lab-smoke || true
+                exit 1
